@@ -1,0 +1,191 @@
+# LAN Failover - build for Windows on GitHub Actions
+#
+# Runs on a real Windows machine and produces:
+#   LanFailover-Setup-x.y.z.exe      (installer)
+#   LanFailover-Portable-x.y.z.zip   (unzip and run)
+#
+# How to start a build:
+#   - Actions tab > "Build Windows" > "Run workflow"
+#       -> files appear under the run's "Artifacts", and (with "Publish a Release" ticked,
+#          the default) a Release "vX.Y.Z" is created with the files attached.
+#   - or upload a .zip of the updated source to the repo root -> unpacked, built, released
+#   - or push a tag like v1.0.1 -> same, Release included
+#
+# The version comes from the VERSION file.
+# Developed by Mostakim Alam
+
+name: Build Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Publish a Release (vX.Y.Z from the VERSION file) with the files"
+        type: boolean
+        default: true
+  push:
+    tags: ["v*"]
+    branches: [main]
+    paths: ["*.zip"]
+
+concurrency:
+  group: build-${{ github.ref }}
+
+permissions:
+  contents: write   # needed to create the Release
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      # Uploading a .zip of the updated source to the repo root (Add file > Upload files) also works:
+      # it is unpacked into the repo, committed, and then built and released below.
+      - name: Unpack an uploaded source zip
+        id: unzip
+        env:
+          MARKER_FILE: "LanFailover.cs"
+          MARKER_DEPTH: "0"
+          COPY_ITEMS: "LanFailover.cs;app.ico;app.manifest;VERSION;build.bat"
+        run: |
+          $zips = @(Get-ChildItem -File -Filter *.zip)
+          if ($zips.Count -eq 0) { "done=false" >> $env:GITHUB_OUTPUT; exit 0 }
+          foreach ($z in $zips) {
+            $t = Join-Path $env:RUNNER_TEMP ("unz_" + [guid]::NewGuid().ToString("N"))
+            Expand-Archive -LiteralPath $z.FullName -DestinationPath $t
+            $m = Get-ChildItem $t -Recurse -File -Filter $env:MARKER_FILE | Where-Object { $_.FullName -notmatch '__MACOSX|node_modules' } | Sort-Object { $_.FullName.Length } | Select-Object -First 1
+            if (-not $m) { Write-Error "$($z.Name) does not contain $env:MARKER_FILE"; exit 1 }
+            $root = $m.Directory
+            for ($i = 0; $i -lt [int]$env:MARKER_DEPTH; $i++) { $root = $root.Parent }
+            foreach ($item in $env:COPY_ITEMS.Split(';')) {
+              $src = Join-Path $root.FullName $item
+              if (-not (Test-Path -LiteralPath $src)) { continue }
+              if (Test-Path -LiteralPath $src -PathType Container) {
+                if (Test-Path -LiteralPath $item) { Remove-Item -LiteralPath $item -Recurse -Force }
+                Copy-Item -LiteralPath $src -Destination $item -Recurse
+              } else {
+                $dir = Split-Path $item -Parent
+                if ($dir) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+                Copy-Item -LiteralPath $src -Destination $item -Force
+              }
+              Write-Host "updated $item"
+            }
+            git rm -q -- $z.Name
+          }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Unpack uploaded source zip"
+          git push origin HEAD:${{ github.ref_name }}
+          "done=true" >> $env:GITHUB_OUTPUT
+
+      - name: Read version
+        id: ver
+        run: |
+          $v = (Get-Content VERSION -Raw).Trim()
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "LAN Failover $v"
+
+      - name: Build LanFailover.exe (C# compiler that ships with Windows)
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $csc = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          New-Item -ItemType Directory -Force -Path dist\app | Out-Null
+          # the version lives in the VERSION file; stamp it into the assembly attributes
+          (Get-Content LanFailover.cs -Raw) -replace 'Version\("[0-9.]+"\)', "Version(`"$v.0`")" | Set-Content dist\LanFailover.cs -Encoding utf8
+          & $csc /nologo /target:winexe /optimize+ /platform:anycpu /win32manifest:app.manifest /win32icon:app.ico `
+            /out:dist\app\LanFailover.exe `
+            /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+            dist\LanFailover.cs
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-ChildItem dist\app | Format-Table Name, Length
+
+      - name: Make the portable zip
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path dist\portable\LanFailover | Out-Null
+          Copy-Item dist\app\LanFailover.exe, installer\README.txt dist\portable\LanFailover\
+          Compress-Archive -Path dist\portable\LanFailover -DestinationPath "dist\LanFailover-Portable-$v.zip" -CompressionLevel Optimal
+
+      - name: Make the installer
+        run: |
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+          }
+          & $makensis /V2 "/DVERSION=${{ steps.ver.outputs.version }}" installer\lanfailover.nsi
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Test the installer and the app
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $p = Start-Process "dist\LanFailover-Setup-$v.exe" -ArgumentList "/S" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Write-Error "installer exit code $($p.ExitCode)"; exit 1 }
+          $exe = "${env:ProgramFiles}\LanFailover\LanFailover.exe"
+          if (-not (Test-Path $exe)) { Write-Error "not installed"; exit 1 }
+          # point the app at this machine's internet adapter so the dashboard has real data
+          $nic = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway } | Select-Object -First 1
+          $dir = "$env:APPDATA\LanFailover"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          "LanId={$($nic.NetAdapter.InterfaceGuid.Trim('{}'))}`r`nRestoreOnExit=True" | Set-Content "$dir\settings.ini"
+          $app = Start-Process $exe -PassThru
+          Start-Sleep 15
+          if ($app.HasExited) { Write-Error "app exited with $($app.ExitCode)"; exit 1 }
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("dist\screen.png")
+          Get-Content "$dir\failover.log"
+          Start-Process "${env:ProgramFiles}\LanFailover\Uninstall LAN Failover.exe" -ArgumentList "/S" -Wait
+          Start-Sleep 8
+          if (Get-Process LanFailover -ErrorAction SilentlyContinue) { Write-Error "app still running after uninstall"; exit 1 }
+          $log = Get-Content "$dir\failover.log" -Raw
+          if ($log -notmatch "Restored automatic interface metrics") { Write-Error "the app did not exit cleanly on uninstall"; exit 1 }
+          Get-Content "$dir\failover.log" -Tail 3
+
+      - name: Upload the screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshot
+          path: dist/screen.png
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - name: Upload the files
+        uses: actions/upload-artifact@v4
+        with:
+          name: LanFailover-${{ steps.ver.outputs.version }}
+          path: |
+            dist/LanFailover-Setup-*.exe
+            dist/LanFailover-Portable-*.zip
+          retention-days: 30
+
+      - name: Publish the GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release || steps.unzip.outputs.done == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', steps.ver.outputs.version) }}
+          target_commitish: ${{ github.sha }}
+          name: LAN Failover ${{ steps.ver.outputs.version }}
+          overwrite_files: true
+          body: |
+            Automatic LAN-to-backup internet failover for Windows (USB modem, cellular or Wi-Fi).
+
+            - **LanFailover-Setup-${{ steps.ver.outputs.version }}.exe** — installer
+            - **LanFailover-Portable-${{ steps.ver.outputs.version }}.zip** — portable, unzip and run `LanFailover.exe`
+
+            Requires Windows 10 or 11 and administrator rights.
+
+            Windows SmartScreen may warn because the app is not code-signed: *More info › Run anyway*.
+          files: |
+            dist/LanFailover-Setup-*.exe
+            dist/LanFailover-Portable-*.zip
