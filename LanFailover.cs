@@ -481,9 +481,9 @@ namespace LanFailover
             BackColor = Theme.Surface;
             Size = new Size(w, h);
             TitleLbl = new Label(); TitleLbl.Text = title; TitleLbl.ForeColor = Theme.Strong; TitleLbl.Font = new Font("Segoe UI Semibold", 11.5F);
-            TitleLbl.SetBounds(18, 10, 160, 26); TitleLbl.BackColor = Theme.Surface;
+            TitleLbl.SetBounds(18, 10, w - 150, 26); TitleLbl.BackColor = Theme.Surface;
             StatusLbl = new Label(); StatusLbl.TextAlign = ContentAlignment.MiddleRight; StatusLbl.Font = new Font("Segoe UI", 9F, FontStyle.Bold);
-            StatusLbl.SetBounds(w - 190, 10, 176, 26); StatusLbl.BackColor = Theme.Surface;
+            StatusLbl.SetBounds(w - 130, 10, 116, 26); StatusLbl.BackColor = Theme.Surface;
             Body = new Label(); Body.SetBounds(18, 46, w - 34, h - 56); Body.BackColor = Theme.Surface;
             Body.ForeColor = Theme.Text; Body.Font = new Font("Segoe UI", 9.25F);
             Controls.Add(TitleLbl); Controls.Add(StatusLbl); Controls.Add(Body);
