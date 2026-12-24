@@ -24,8 +24,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("LAN Failover")]
 [assembly: AssemblyCompany("Mostakim Alam")]
 [assembly: AssemblyCopyright("Developed by Mostakim Alam")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace LanFailover
 {
@@ -997,7 +997,7 @@ namespace LanFailover
             c.Stripe = Accent;
             c.TitleLbl.SetBounds(100, 18, 420, 36); c.TitleLbl.Font = new Font("Segoe UI Semibold", 18F);
             Version av = Assembly.GetExecutingAssembly().GetName().Version;
-            c.StatusLbl.Text = "Version " + av.Major + "." + av.Minor + "." + av.Build; c.StatusLbl.ForeColor = Theme.Muted;
+            c.StatusLbl.Text = "Version " + av.Major + "." + av.Minor; c.StatusLbl.ForeColor = Theme.Muted;
             c.Body.SetBounds(100, 62, 610, 120);
             c.Body.Text = "Automatic LAN-to-backup internet failover for Windows.\r\n\r\n"
                 + "-  Switches traffic with IPv4 interface metrics; no adapter is ever disabled.\r\n"

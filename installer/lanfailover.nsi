@@ -5,7 +5,7 @@ SetCompressor /SOLID lzma
 
 !define APP      "LAN Failover"
 !ifndef VERSION
-  !define VERSION "1.0.0"  ; the GitHub workflow passes /DVERSION=x.y.z
+  !define VERSION "1.1"  ; the GitHub workflow passes /DVERSION=x.y.z
 !endif
 !define EXE      "LanFailover.exe"
 !define UNKEY    "Software\Microsoft\Windows\CurrentVersion\Uninstall\LanFailover"
@@ -17,7 +17,10 @@ InstallDirRegKey HKLM "${UNKEY}" "InstallLocation"
 RequestExecutionLevel admin
 BrandingText "${APP} ${VERSION}"
 
-VIProductVersion "${VERSION}.0"
+!ifndef VIVERSION
+  !define VIVERSION "${VERSION}.0.0"  ; four parts, as Windows wants them (the workflow passes it)
+!endif
+VIProductVersion "${VIVERSION}"
 VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "FileDescription" "${APP} Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"

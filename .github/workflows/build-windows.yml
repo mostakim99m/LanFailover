@@ -120,7 +120,8 @@ jobs:
           if (-not (Test-Path $makensis)) {
             choco install nsis -y --no-progress
           }
-          & $makensis /V2 "/DVERSION=${{ steps.ver.outputs.version }}" installer\lanfailover.nsi
+          $vi = "${{ steps.ver.outputs.version }}".Split('.'); while ($vi.Count -lt 4) { $vi += '0' }
+          & $makensis /V2 "/DVERSION=${{ steps.ver.outputs.version }}" "/DVIVERSION=$($vi -join '.')" installer\lanfailover.nsi
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Test the installer and the app
