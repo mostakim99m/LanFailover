@@ -207,6 +207,31 @@ namespace LanFailover
         static extern uint DeleteIpForwardEntry(ref ForwardRow r);
         [DllImport("iphlpapi.dll")]
         static extern uint GetBestInterface(uint dest, out uint ifIndex);
+        [DllImport("iphlpapi.dll")]
+        static extern uint GetIpForwardTable(IntPtr table, ref int size, bool order);
+
+        static List<ForwardRow> Routes()
+        {
+            var list = new List<ForwardRow>();
+            int size = 0;
+            GetIpForwardTable(IntPtr.Zero, ref size, false);
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                size += 4096;
+                IntPtr buf = Marshal.AllocHGlobal(size);
+                try
+                {
+                    uint rc = GetIpForwardTable(buf, ref size, false);
+                    if (rc == 122) continue;
+                    if (rc != 0) return list;
+                    int n = Marshal.ReadInt32(buf), rs = Marshal.SizeOf(typeof(ForwardRow));
+                    for (int i = 0; i < n; i++) list.Add((ForwardRow)Marshal.PtrToStructure(new IntPtr(buf.ToInt64() + 4 + i * rs), typeof(ForwardRow)));
+                    return list;
+                }
+                finally { Marshal.FreeHGlobal(buf); }
+            }
+            return list;
+        }
 
         static ForwardRow MakeRow(IPAddress dst, IPAddress gw, int ifIndex)
         {
@@ -220,16 +245,32 @@ namespace LanFailover
             return r;
         }
 
-        public static void AddHostRoute(IPAddress dst, IPAddress gw, int ifIndex)
+        // Pins dst to the adapter. The route's metric must be at least the adapter's interface metric (Windows
+        // refuses it otherwise, error 87): with metric 1 the pin was never made, so a probe "through the LAN"
+        // could follow the backup's route instead, and the LAN looked dead after it had come back.
+        public static bool AddHostRoute(IPAddress dst, IPAddress gw, int ifIndex)
         {
             ForwardRow r = MakeRow(dst, gw, ifIndex);
-            CreateIpForwardEntry(ref r);
+            uint m = 1;
+            foreach (ForwardRow x in Routes())
+                if (x.IfIndex == (uint)ifIndex && x.Dest == 0 && x.Mask == 0 && x.Metric1 > m) m = x.Metric1;
+            r.Metric1 = m;
+            uint rc = CreateIpForwardEntry(ref r);
+            if (rc == 87) { r.Metric1 = 9999; rc = CreateIpForwardEntry(ref r); }
+            return rc == 0 || rc == 5010; // 5010: already there
         }
 
+        // Removes the pin, and any pin to dst left behind on any adapter (for example with an old gateway after
+        // the router came back), which would otherwise send the probe the wrong way for good.
         public static void DelHostRoute(IPAddress dst, IPAddress gw, int ifIndex)
         {
-            ForwardRow r = MakeRow(dst, gw, ifIndex);
-            DeleteIpForwardEntry(ref r);
+            uint d = BitConverter.ToUInt32(dst.GetAddressBytes(), 0);
+            foreach (ForwardRow x in Routes())
+            {
+                if (x.Dest != d || x.Mask != 0xFFFFFFFF || x.Proto != 3) continue;
+                ForwardRow y = x;
+                DeleteIpForwardEntry(ref y);
+            }
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -1168,6 +1209,9 @@ namespace LanFailover
             int ms = -1;
             if (S.ProbeMethod != 1) ms = Net.Ping(src, dst, S.TimeoutMs);
             if (ms < 0 && S.ProbeMethod != 0) ms = Net.TcpProbe(src, dst, 443, S.TimeoutMs);
+            // On the backup, a LAN that came back must not be missed: try the other method too before it counts.
+            if (ms < 0 && activeBackup)
+                ms = S.ProbeMethod == 1 ? Net.Ping(src, dst, S.TimeoutMs) : S.ProbeMethod == 0 ? Net.TcpProbe(src, dst, 443, S.TimeoutMs) : -1;
             return ms;
         }
 
