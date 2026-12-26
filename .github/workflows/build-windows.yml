@@ -206,3 +206,12 @@ jobs:
           files: |
             dist/LanFailover-Setup-*.exe
             dist/LanFailover-Portable-*.zip
+
+      - name: Keep only the last 5 releases
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release || steps.unzip.outputs.done == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list -R "$GITHUB_REPOSITORY" --limit 200 --json tagName,createdAt --jq 'sort_by(.createdAt) | reverse | .[5:][].tagName' |
+            while read -r t; do gh release delete "$t" -R "$GITHUB_REPOSITORY" --cleanup-tag -y; done
